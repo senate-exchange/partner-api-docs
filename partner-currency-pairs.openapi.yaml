@@ -1,0 +1,226 @@
+openapi: 3.0.3
+info:
+  title: Senate Partner API. Currency Pairs
+  version: 1.0.0
+  description: |
+    Актуальные обменные курсы по направлениям, доступным вашему аккаунту.
+    Набор направлений индивидуален и настраивается на стороне Senate.
+
+    ## Аутентификация
+    Все запросы выполняются с заголовком `Authorization: Token <key>`.
+    Токен выдаётся при подключении к API.
+
+    У направления `A-B` клиент отдаёт валюту A и получает валюту B.
+    `ratio` содержит обменный курс для отображения.
+
+    Курсы обновляются в реальном времени; ответы могут кэшироваться
+    до 5 секунд.
+
+    Рекомендуемый способ получения курсов: `GET /currency-pairs/`,
+    при необходимости с фильтром `?direction=...`.
+servers:
+  - url: https://crm.senateexchange.com/api/partner/v1
+security:
+  - tokenAuth: []
+paths:
+  /currency-pairs/:
+    get:
+      operationId: listCurrencyPairs
+      summary: Список доступных валютных пар с курсами
+      description: |
+        Возвращает все направления, доступные вашему аккаунту, с актуальными
+        курсами. Фильтры принимают несколько значений через запятую.
+        Ответ возвращается плоским массивом без пагинации.
+      parameters:
+        - name: client_currency
+          in: query
+          required: false
+          description: 'Коды валют, которые клиент отдаёт. Несколько значений передаются через запятую: `RUB,USDT`'
+          schema:
+            type: string
+          example: RUB,USDT
+        - name: target_currency
+          in: query
+          required: false
+          description: 'Коды валют, которые клиент получает. Несколько значений передаются через запятую: `THB,VND`'
+          schema:
+            type: string
+          example: THB
+        - name: direction
+          in: query
+          required: false
+          description: 'Полные направления, несколько значений передаются через запятую: `RUB-THB,USDT-THB`. Некорректные элементы игнорируются.'
+          schema:
+            type: string
+          example: RUB-THB,USDT-THB
+      responses:
+        '200':
+          description: Плоский массив пар (без пагинационного конверта)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CurrencyPair'
+              example:
+                - client_currency: RUB
+                  target_currency: THB
+                  ratio: 2.648704895943
+                  payment_methods: []
+                - client_currency: USDT
+                  target_currency: THB
+                  ratio: 32.2428725
+                  payment_methods: []
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /currency-pairs/{direction}/:
+    get:
+      operationId: retrieveCurrencyPair
+      summary: Одна валютная пара по направлению
+      description: |
+        Направление в формате `{CUR1}-{CUR2}`, например `RUB-THB`.
+        Ответ может кэшироваться до 5 секунд.
+
+        Для получения актуальных курсов по вашим условиям рекомендуется
+        использовать `GET /currency-pairs/?direction=...`.
+      parameters:
+        - name: direction
+          in: path
+          required: true
+          description: 'Направление обмена: `{CUR1}-{CUR2}`. Коды валют в верхнем регистре.'
+          schema:
+            type: string
+            pattern: '^[A-Z0-9]+-[A-Z0-9]+$'
+          example: RUB-THB
+      responses:
+        '200':
+          description: |
+            Валютная пара с курсом. Если направление недоступно вашему
+            аккаунту, возвращается объект с пустыми значениями
+            (`client_currency: ""`, `ratio: null`), а не 404.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CurrencyPair'
+              examples:
+                found:
+                  summary: Направление доступно
+                  value:
+                    client_currency: RUB
+                    target_currency: THB
+                    ratio: 2.648704895943
+                    payment_methods: []
+                notFound:
+                  summary: Направление недоступно
+                  value:
+                    client_currency: ''
+                    target_currency: ''
+                    ratio: null
+                    payment_methods: []
+        '400':
+          description: Направление не в формате `{CUR1}-{CUR2}`
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+              example:
+                - 'Your need transfer direction as `{CUR1}-{CUR2}`'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+components:
+  securitySchemes:
+    tokenAuth:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: 'Формат: `Authorization: Token <key>`'
+  responses:
+    Unauthorized:
+      description: Токен не передан или невалиден
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              detail:
+                type: string
+          example:
+            detail: Учетные данные не были предоставлены.
+    Forbidden:
+      description: Доступ к курсам для аккаунта не настроен; обратитесь в Senate
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              detail:
+                type: string
+          example:
+            detail: У вас недостаточно прав для выполнения данного действия.
+  schemas:
+    CurrencyPair:
+      type: object
+      required:
+        - client_currency
+        - target_currency
+        - ratio
+        - payment_methods
+      properties:
+        client_currency:
+          type: string
+          description: Код валюты, которую клиент отдаёт (пустая строка, если направление недоступно)
+          example: RUB
+        target_currency:
+          type: string
+          description: Код валюты, которую клиент получает
+          example: THB
+        ratio:
+          type: number
+          format: double
+          nullable: true
+          description: Обменный курс для отображения; null, если курс временно недоступен.
+          example: 2.648704895943
+        payment_methods:
+          type: array
+          description: Платёжные методы, доступные для этого направления
+          items:
+            $ref: '#/components/schemas/PaymentMethod'
+    PaymentMethod:
+      type: object
+      required:
+        - id
+        - title
+        - payment_option
+        - comission
+        - currency
+      properties:
+        id:
+          type: integer
+          example: 3
+        title:
+          type: string
+          example: Сбербанк
+        payment_option:
+          type: string
+          description: Код типа платёжного метода
+          example: bank
+        comission:
+          type: string
+          description: Комиссия метода в процентах, строкой
+          example: '0.00'
+        currency:
+          type: string
+          description: Код валюты метода
+          example: RUB
+        ratio:
+          type: number
+          format: double
+          nullable: true
+          description: Курс пары с учётом комиссии метода (если рассчитан)
+          example: 2.675
